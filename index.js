@@ -88,3 +88,7 @@ function handleWindowResize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
 }
 window.addEventListener("resize", handleWindowResize, false);
+
+// TODO 2025:
+// animate material colors (w/ a shader material?)
+// animate box scale and rotation with tweening
