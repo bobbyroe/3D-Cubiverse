@@ -56,7 +56,7 @@ const onEdge = uvCoord.x.lessThan(edgeWidth)
 mat.opacityNode = select(onEdge, float(1.0), float(0.0));
 mat.alphaTestNode = float(0.5);
 
-const numBoxes = 2000;
+const numBoxes = 1000;
 const radius = 45;
 const instancedMesh = new THREE.InstancedMesh(geo, mat, numBoxes);
 instancedMesh.userData.update = (timeStamp) => {
