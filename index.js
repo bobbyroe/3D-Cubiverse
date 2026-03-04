@@ -1,16 +1,16 @@
-import * as THREE from "three";
-import { OrbitControls } from "jsm/controls/OrbitControls.js";
-import { EffectComposer } from "jsm/postprocessing/EffectComposer.js";
-import { RenderPass } from "jsm/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "jsm/postprocessing/UnrealBloomPass.js";
+import * as THREE from "three/webgpu";
+import { pass, uv, float, select, color } from "three/tsl";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { bloom } from "three/addons/tsl/display/BloomNode.js";
 
 const w = window.innerWidth;
 const h = window.innerHeight;
 const scene = new THREE.Scene();
-scene.fog = new THREE.FogExp2(0x000000, 0.035);
+scene.background = new THREE.Color(0x000000);
+scene.fog = new THREE.FogExp2(0x000000, 0.025);
 const camera = new THREE.PerspectiveCamera(75, w / h, 0.1, 1000);
 camera.position.z = 25;
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const renderer = new THREE.WebGPURenderer({ antialias: true });
 renderer.setSize(w, h);
 document.body.appendChild(renderer.domElement);
 
@@ -19,14 +19,14 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.1;
 
 // post-processing
-const renderScene = new RenderPass(scene, camera);
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 1.5, 0.4, 100);
-bloomPass.threshold = 0;
-bloomPass.strength = 2.5;
-bloomPass.radius = 0;
-const composer = new EffectComposer(renderer);
-composer.addPass(renderScene);
-composer.addPass(bloomPass);
+const postProcessing = new THREE.PostProcessing(renderer);
+const scenePass = pass(scene, camera);
+const scenePassColor = scenePass.getTextureNode("output");
+const bloomPass = bloom(scenePassColor);
+bloomPass.threshold.value = 0.35;
+bloomPass.strength.value = 1.5;
+bloomPass.radius.value = 0.1;
+postProcessing.outputNode = scenePassColor.add(bloomPass);
 
 function getRandomSpherePoint({ radius = 10 }) {
   const minRadius = radius * 0.25;
@@ -44,43 +44,45 @@ function getRandomSpherePoint({ radius = 10 }) {
 }
 
 const geo = new THREE.BoxGeometry(1, 1, 1);
-const mat = new THREE.MeshBasicMaterial({
-  color: 0x00ff00,
-});
-const edges = new THREE.EdgesGeometry(geo);
-function getBox() {
-  const box = new THREE.LineSegments(edges, mat);
-  return box;
-}
-const boxGroup = new THREE.Group();
-boxGroup.userData.update = (timeStamp) => {
-  boxGroup.rotation.x = timeStamp * 0.0001;
-  boxGroup.rotation.y = timeStamp * 0.0001;
-};
-scene.add(boxGroup);
+const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+mat.colorNode = color(0x00ff00);
 
-const numBoxes = 1000;
+const edgeWidth = float(0.01);
+const uvCoord = uv();
+const onEdge = uvCoord.x.lessThan(edgeWidth)
+  .or(uvCoord.x.greaterThan(float(1.0).sub(edgeWidth)))
+  .or(uvCoord.y.lessThan(edgeWidth))
+  .or(uvCoord.y.greaterThan(float(1.0).sub(edgeWidth)));
+mat.opacityNode = select(onEdge, float(1.0), float(0.0));
+mat.alphaTestNode = float(0.5);
+
+const numBoxes = 2000;
 const radius = 45;
+const instancedMesh = new THREE.InstancedMesh(geo, mat, numBoxes);
+instancedMesh.userData.update = (timeStamp) => {
+  instancedMesh.rotation.x = timeStamp * 0.0001;
+  instancedMesh.rotation.y = timeStamp * 0.0001;
+};
+scene.add(instancedMesh);
+
+const dummy = new THREE.Object3D();
 for (let i = 0; i < numBoxes; i++) {
-  const box = getBox();
   const { x, y, z } = getRandomSpherePoint({ radius });
-  box.position.set(x, y, z);
-  box.rotation.set(x, y, z);
-  boxGroup.add(box);
+  dummy.position.set(x, y, z);
+  dummy.rotation.set(x, y, z);
+  dummy.updateMatrix();
+  instancedMesh.setMatrixAt(i, dummy.matrix);
 }
-
-
-const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444);
-scene.add(hemiLight);
+instancedMesh.instanceMatrix.needsUpdate = true;
 
 function animate(timeStamp = 0) {
-  requestAnimationFrame(animate);
-  boxGroup.userData.update(timeStamp);
-  composer.render(scene, camera);
+  instancedMesh.userData.update(timeStamp);
+  postProcessing.render();
   controls.update();
 }
 
-animate();
+await renderer.init();
+renderer.setAnimationLoop(animate);
 
 function handleWindowResize() {
   camera.aspect = window.innerWidth / window.innerHeight;
